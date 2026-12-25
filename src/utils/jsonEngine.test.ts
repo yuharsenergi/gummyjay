@@ -33,6 +33,32 @@ test('validateJson accepts valid JSON and flags empty or malformed input with li
     assert.equal(bad.isEmpty, false);
     assert.ok(bad.line >= 3);
   }
+
+  // Regression: typoed literal "tre" inside nested object (exact bug reported from screenshot)
+  const lines = Array.from({ length: 14 }, (_, idx) => (idx === 0 ? '{' : `  "k${idx}": ${idx},`));
+  lines.push('  "features": {');
+  lines.push('    "enableWebhooks": tre,');
+  lines.push('    "strict": true');
+  lines.push('  }');
+  lines.push('}');
+  const typo = validateJson(lines.join('\n'));
+  assert.equal(typo.ok, false);
+  if (!typo.ok) {
+    assert.equal(typo.line, 16);
+    assert.equal(typo.column, 25); // points directly to 'e' in "tre"
+  }
+
+  const missingComma = validateJson('{\n  "a": 1\n  "b": 2\n}');
+  assert.equal(missingComma.ok, false);
+  if (!missingComma.ok) {
+    assert.equal(missingComma.line, 3);
+  }
+
+  const leadingZero = validateJson('{\n  "num": 01\n}');
+  assert.equal(leadingZero.ok, false);
+  if (!leadingZero.ok) {
+    assert.equal(leadingZero.line, 2);
+  }
 });
 
 test('beautifyJson and minifyJson format reliably with all indent modes', () => {

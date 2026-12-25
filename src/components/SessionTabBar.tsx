@@ -31,6 +31,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
 
   useEffect(() => {
     if (editingId && inputRef.current) {
@@ -38,6 +39,26 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({
       inputRef.current.select();
     }
   }, [editingId]);
+
+  const startRename = (tab: SessionTabItem) => {
+    setEditingId(tab.id);
+    setDraftName(tab.name);
+  };
+
+  const handleTabClick = (tab: SessionTabItem) => {
+    const now = Date.now();
+    const isSameTab = lastTapRef.current.id === tab.id;
+    const isDoubleTap = isSameTab && now - lastTapRef.current.time < 350;
+
+    if (isDoubleTap && tab.id === activeId) {
+      lastTapRef.current = { id: '', time: 0 };
+      startRename(tab);
+      return;
+    }
+
+    lastTapRef.current = { id: tab.id, time: now };
+    onSelect(tab.id);
+  };
 
   const commitRename = () => {
     if (!editingId) return;
@@ -95,12 +116,9 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => onSelect(tab.id)}
-                  onDoubleClick={() => {
-                    setEditingId(tab.id);
-                    setDraftName(tab.name);
-                  }}
-                  title={`${tab.name} (double-click to rename)`}
+                  onClick={() => handleTabClick(tab)}
+                  onDoubleClick={() => startRename(tab)}
+                  title={`${tab.name} (double-tap / double-click to rename)`}
                   className="h-full pl-2.5 pr-1 flex items-center gap-1.5 min-w-0 cursor-pointer focus:outline-none"
                 >
                   {tab.dirty && (

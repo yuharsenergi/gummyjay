@@ -3,8 +3,10 @@ import {
   Braces,
   ChevronDown,
   Download,
+  FolderOutput,
   Link2,
   Moon,
+  PanelLeft,
   Save,
   Sun,
 } from 'lucide-react';
@@ -16,8 +18,11 @@ interface HeaderProps {
   onViewModeChange: (mode: ViewMode) => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
   onSaveLocal: () => void;
   onExportDisk: () => void;
+  onExportCollection: () => void;
   onSendToUrl: () => void;
   canExport: boolean;
 }
@@ -27,8 +32,11 @@ export const Header: React.FC<HeaderProps> = ({
   onViewModeChange,
   isDark,
   onToggleTheme,
+  sidebarOpen,
+  onToggleSidebar,
   onSaveLocal,
   onExportDisk,
+  onExportCollection,
   onSendToUrl,
   canExport,
 }) => {
@@ -58,10 +66,24 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="h-14 px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
-      {/* Zone 1: Brand wordmark */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
-        <Braces className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
-        <h1 className="text-[14px] sm:text-[16px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+      {/* Zone 1: Sidebar toggle + Brand wordmark */}
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={sidebarOpen ? 'Collapse collections sidebar' : 'Expand collections sidebar'}
+          aria-pressed={sidebarOpen}
+          title={sidebarOpen ? 'Hide collections' : 'Show collections'}
+          className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer shrink-0 ${
+            sidebarOpen
+              ? 'bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <PanelLeft className="w-4 h-4" aria-hidden="true" />
+        </button>
+        <Braces className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 dark:text-blue-400 shrink-0 hidden sm:block" aria-hidden="true" />
+        <h1 className="text-[13px] sm:text-[16px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
           <span className="sm:hidden">JSON</span>
           <span className="hidden sm:inline">JSON Workbench</span>
         </h1>
@@ -172,6 +194,21 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Link2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
                 <span>Send to URL</span>
+              </button>
+
+              <div className="my-1 border-t border-slate-100 dark:border-slate-800" role="separator" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onExportCollection();
+                }}
+                className={itemClass}
+              >
+                <FolderOutput className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                <span>Export collection…</span>
               </button>
             </div>
           )}

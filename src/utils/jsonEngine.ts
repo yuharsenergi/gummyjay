@@ -63,76 +63,187 @@ export function positionToLineColumn(text: string, position: number): { line: nu
 }
 
 function findJsonErrorLocation(text: string): { line: number; column: number } {
-  // Lightweight structural scanner to pinpoint common JSON syntax errors (trailing commas, missing values, mismatched braces)
-  let inString = false;
-  let escaped = false;
-  let line = 1;
-  let col = 1;
-  const stack: Array<{ char: '{' | '['; line: number; col: number }> = [];
-  let prevNonSpace = '';
-  let prevLine = 1;
-  let prevCol = 1;
+  // Exact RFC 8259 recursive-descent scanner so modern browsers (whose JSON.parse errors
+  // omit "at position N") still report the precise line and column for any syntax error.
+  let i = 0;
+  const len = text.length;
 
-  for (let i = 0; i < text.length; i++) {
+  const fail = (pos: number = i): { line: number; column: number } => {
+    const safePos = Math.max(0, Math.min(pos, len));
+    return positionToLineColumn(text, safePos);
+  };
+
+  const skipWs = () => {
+    while (i < len) {
+      const ch = text[i];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+        i += 1;
+      } else {
+        break;
+      }
+    }
+  };
+
+  const parseString = (): { line: number; column: number } | null => {
+    if (text[i] !== '"') return fail(i);
+    i += 1;
+    while (i < len) {
+      const code = text.charCodeAt(i);
+      if (code === 0x22 /* " */) {
+        i += 1;
+        return null;
+      }
+      if (code < 0x20) {
+        return fail(i);
+      }
+      if (code === 0x5c /* \ */) {
+        i += 1;
+        if (i >= len) return fail(i - 1);
+        const esc = text[i];
+        if (
+          esc === '"' ||
+          esc === '\\' ||
+          esc === '/' ||
+          esc === 'b' ||
+          esc === 'f' ||
+          esc === 'n' ||
+          esc === 'r' ||
+          esc === 't'
+        ) {
+          i += 1;
+        } else if (esc === 'u') {
+          const hexStart = i + 1;
+          for (let h = 0; h < 4; h++) {
+            const hc = text.charCodeAt(hexStart + h);
+            const isHex =
+              (hc >= 48 && hc <= 57) ||
+              (hc >= 65 && hc <= 70) ||
+              (hc >= 97 && hc <= 102);
+            if (!isHex) return fail(hexStart + h);
+          }
+          i += 5;
+        } else {
+          return fail(i);
+        }
+      } else {
+        i += 1;
+      }
+    }
+    return fail(Math.max(0, len - 1));
+  };
+
+  const parseNumber = (): { line: number; column: number } | null => {
+    if (text[i] === '-') {
+      i += 1;
+      if (i >= len) return fail(i);
+    }
+    if (text[i] === '0') {
+      i += 1;
+      if (i < len && text[i] >= '0' && text[i] <= '9') {
+        return fail(i);
+      }
+    } else if (text[i] >= '1' && text[i] <= '9') {
+      while (i < len && text[i] >= '0' && text[i] <= '9') i += 1;
+    } else {
+      return fail(i);
+    }
+
+    if (text[i] === '.') {
+      i += 1;
+      if (i >= len || text[i] < '0' || text[i] > '9') return fail(i);
+      while (i < len && text[i] >= '0' && text[i] <= '9') i += 1;
+    }
+
+    if (text[i] === 'e' || text[i] === 'E') {
+      i += 1;
+      if (text[i] === '+' || text[i] === '-') i += 1;
+      if (i >= len || text[i] < '0' || text[i] > '9') return fail(i);
+      while (i < len && text[i] >= '0' && text[i] <= '9') i += 1;
+    }
+    return null;
+  };
+
+  const parseLiteral = (literal: string): { line: number; column: number } | null => {
+    for (let k = 0; k < literal.length; k++) {
+      if (text[i + k] !== literal[k]) {
+        return fail(i + k);
+      }
+    }
+    i += literal.length;
+    return null;
+  };
+
+  const parseValue = (): { line: number; column: number } | null => {
+    skipWs();
+    if (i >= len) return fail(Math.max(0, len - 1));
     const ch = text[i];
-    if (ch === '\n') {
-      line += 1;
-      col = 1;
-      escaped = false;
-      continue;
-    }
+    if (ch === '{') return parseObject();
+    if (ch === '[') return parseArray();
+    if (ch === '"') return parseString();
+    if (ch === 't') return parseLiteral('true');
+    if (ch === 'f') return parseLiteral('false');
+    if (ch === 'n') return parseLiteral('null');
+    if (ch === '-' || (ch >= '0' && ch <= '9')) return parseNumber();
+    return fail(i);
+  };
 
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-        prevNonSpace = '"';
-        prevLine = line;
-        prevCol = col;
+  const parseObject = (): { line: number; column: number } | null => {
+    i += 1; // '{'
+    skipWs();
+    if (text[i] === '}') {
+      i += 1;
+      return null;
+    }
+    while (true) {
+      skipWs();
+      if (text[i] !== '"') return fail(i);
+      const keyErr = parseString();
+      if (keyErr) return keyErr;
+      skipWs();
+      if (text[i] !== ':') return fail(i);
+      i += 1;
+      const valErr = parseValue();
+      if (valErr) return valErr;
+      skipWs();
+      if (text[i] === ',') {
+        i += 1;
+        continue;
       }
-      col += 1;
-      continue;
-    }
-
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
-      col += 1;
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-      col += 1;
-      continue;
-    }
-
-    if (ch === '{' || ch === '[') {
-      stack.push({ char: ch, line, col });
-    } else if (ch === '}' || ch === ']') {
-      if (prevNonSpace === ',' || prevNonSpace === ':') {
-        return { line, column: col };
+      if (text[i] === '}') {
+        i += 1;
+        return null;
       }
-      const top = stack.pop();
-      if (!top) return { line, column: col };
-      const matches = (top.char === '{' && ch === '}') || (top.char === '[' && ch === ']');
-      if (!matches) return { line, column: col };
-    } else if (ch === ',' && (prevNonSpace === '{' || prevNonSpace === '[' || prevNonSpace === ',' || prevNonSpace === ':')) {
-      return { line, column: col };
-    } else if (ch === ':' && prevNonSpace !== '"') {
-      return { line, column: col };
+      return fail(i);
     }
+  };
 
-    prevNonSpace = ch;
-    prevLine = line;
-    prevCol = col;
-    col += 1;
-  }
+  const parseArray = (): { line: number; column: number } | null => {
+    i += 1; // '['
+    skipWs();
+    if (text[i] === ']') {
+      i += 1;
+      return null;
+    }
+    while (true) {
+      const valErr = parseValue();
+      if (valErr) return valErr;
+      skipWs();
+      if (text[i] === ',') {
+        i += 1;
+        continue;
+      }
+      if (text[i] === ']') {
+        i += 1;
+        return null;
+      }
+      return fail(i);
+    }
+  };
 
-  if (inString || stack.length > 0) {
-    return { line: prevLine, column: prevCol };
-  }
+  const rootErr = parseValue();
+  if (rootErr) return rootErr;
+  skipWs();
+  if (i < len) return fail(i);
   return { line: 1, column: 1 };
 }
 

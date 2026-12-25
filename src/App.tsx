@@ -4,6 +4,8 @@ import { Header, ViewMode } from './components/Header';
 import { Toolbar } from './components/Toolbar';
 import { SessionTabBar } from './components/SessionTabBar';
 import { RequestBar } from './components/RequestBar';
+import { CollectionSidebar } from './components/CollectionSidebar';
+import { ExportCollectionModal } from './components/ExportCollectionModal';
 import { JsonCodeEditor } from './components/JsonCodeEditor';
 import { JsonTreeView } from './components/JsonTreeView';
 import { JsonCompareView } from './components/JsonCompareView';
@@ -11,6 +13,7 @@ import { SendToUrlModal } from './components/SendToUrlModal';
 import { StatusBar } from './components/StatusBar';
 import { JSON_SAMPLES } from './data/samples';
 import { SharePayload, decodeSharePayloadFromHash } from './utils/urlShare';
+import { importCollectionFromJson } from './utils/collectionExport';
 import {
   HttpRequestConfig,
   HttpResponseResult,
@@ -46,14 +49,18 @@ const STORAGE_KEYS = {
   compareRight: 'json-workbench:compare-right',
   compareLeftName: 'json-workbench:compare-left-name',
   compareRightName: 'json-workbench:compare-right-name',
-  // Multi-session keys
+  // Multi-session keys & rolling backup cache
   codeSessions: 'json-workbench:code-sessions',
   activeCodeSession: 'json-workbench:active-code-session',
   compareSessions: 'json-workbench:compare-sessions',
   activeCompareSession: 'json-workbench:active-compare-session',
+  sessionBackup: 'json-workbench:session-backup',
+  lastCachedAt: 'json-workbench:last-cached-at',
   // Preferences
   theme: 'json-workbench:theme',
   indent: 'json-workbench:indent',
+  viewMode: 'json-workbench:view-mode',
+  sidebarOpen: 'json-workbench:sidebar-open',
 } as const;
 
 const DEFAULT_COMPARE_RIGHT = JSON.stringify(
@@ -117,6 +124,56 @@ function readInitialIndent(): IndentOption {
     // ignore
   }
   return 2;
+}
+
+function readInitialViewMode(): ViewMode {
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.viewMode);
+    if (saved === 'code' || saved === 'tree' || saved === 'compare') return saved;
+    if (saved === 'split') return isNarrow ? 'code' : 'split';
+  } catch {
+    // ignore
+  }
+  return isNarrow ? 'code' : 'split';
+}
+
+function readInitialSidebarOpen(): boolean {
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.sidebarOpen);
+    if (saved === '1') return !isNarrow;
+    if (saved === '0') return false;
+  } catch {
+    // ignore
+  }
+  return !isNarrow;
+}
+
+interface SessionBackupSnapshot {
+  savedAt: number;
+  codeSessions: CodeSession[];
+  activeCodeId: string;
+  compareSessions: CompareSession[];
+  activeCompareId: string;
+}
+
+function readInitialBackup(): SessionBackupSnapshot | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.sessionBackup);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionBackupSnapshot;
+    if (
+      parsed &&
+      Array.isArray(parsed.codeSessions) &&
+      Array.isArray(parsed.compareSessions)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 function normalizeHttpConfig(raw: unknown, bodyTarget?: 'left' | 'right'): HttpRequestConfig {
@@ -323,9 +380,21 @@ export default function App() {
 
   const [isDark, setIsDark] = useState<boolean>(readInitialTheme);
   const [indent, setIndent] = useState<IndentOption>(readInitialIndent);
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'code' : 'split',
+  const [viewMode, setViewMode] = useState<ViewMode>(readInitialViewMode);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(readInitialSidebarOpen);
+  const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [importNotice, setImportNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [backupSnapshot, setBackupSnapshot] = useState<SessionBackupSnapshot | null>(
+    readInitialBackup,
   );
+  const [lastCachedAt, setLastCachedAt] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.lastCachedAt);
+      return raw ? Number(raw) || null : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [splitPercent, setSplitPercent] = useState<number>(52);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
@@ -400,23 +469,29 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Persist multi-session tabs and preferences
+  // Persist multi-session tabs, view state, and cache timestamp so reopening browser restores everything
   useEffect(() => {
+    const now = Date.now();
     try {
       localStorage.setItem(STORAGE_KEYS.codeSessions, JSON.stringify(codeSessions));
       localStorage.setItem(STORAGE_KEYS.activeCodeSession, activeCodeId);
+      localStorage.setItem(STORAGE_KEYS.lastCachedAt, String(now));
     } catch {
       // ignore
     }
+    setLastCachedAt(now);
   }, [codeSessions, activeCodeId]);
 
   useEffect(() => {
+    const now = Date.now();
     try {
       localStorage.setItem(STORAGE_KEYS.compareSessions, JSON.stringify(compareSessions));
       localStorage.setItem(STORAGE_KEYS.activeCompareSession, activeCompareId);
+      localStorage.setItem(STORAGE_KEYS.lastCachedAt, String(now));
     } catch {
       // ignore
     }
+    setLastCachedAt(now);
   }, [compareSessions, activeCompareId]);
 
   useEffect(() => {
@@ -426,6 +501,22 @@ export default function App() {
       // ignore
     }
   }, [indent]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.viewMode, viewMode);
+    } catch {
+      // ignore
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.sidebarOpen, sidebarOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [sidebarOpen]);
 
   // Keep split mode from being stuck on narrow viewports
   useEffect(() => {
@@ -536,8 +627,86 @@ export default function App() {
     }));
   }, [codeSessions]);
 
+  const saveBackupSnapshot = useCallback(() => {
+    const snapshot: SessionBackupSnapshot = {
+      savedAt: Date.now(),
+      codeSessions,
+      activeCodeId,
+      compareSessions,
+      activeCompareId,
+    };
+    setBackupSnapshot(snapshot);
+    try {
+      localStorage.setItem(STORAGE_KEYS.sessionBackup, JSON.stringify(snapshot));
+    } catch {
+      // ignore
+    }
+  }, [codeSessions, activeCodeId, compareSessions, activeCompareId]);
+
+  const handleRestoreBackup = useCallback(() => {
+    if (!backupSnapshot || backupSnapshot.codeSessions.length === 0) return;
+    setCodeSessions(backupSnapshot.codeSessions);
+    setActiveCodeId(
+      backupSnapshot.codeSessions.some((s) => s.id === backupSnapshot.activeCodeId)
+        ? backupSnapshot.activeCodeId
+        : backupSnapshot.codeSessions[0].id,
+    );
+    if (backupSnapshot.compareSessions.length > 0) {
+      setCompareSessions(backupSnapshot.compareSessions);
+      setActiveCompareId(
+        backupSnapshot.compareSessions.some((s) => s.id === backupSnapshot.activeCompareId)
+          ? backupSnapshot.activeCompareId
+          : backupSnapshot.compareSessions[0].id,
+      );
+    }
+    const restoredHistories: Record<string, HistoryEntry> = {};
+    for (const s of backupSnapshot.codeSessions) {
+      restoredHistories[s.id] = { stack: [s.content], index: 0 };
+    }
+    setHistoriesById(restoredHistories);
+    setImportNotice({ ok: true, text: 'Restored cached session backup' });
+    setTimeout(() => setImportNotice(null), 2600);
+  }, [backupSnapshot]);
+
+  const handleImportCollectionFile = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const result = importCollectionFromJson(text);
+      if (!result.ok) {
+        setImportNotice({ ok: false, text: result.error });
+        setTimeout(() => setImportNotice(null), 4000);
+        return;
+      }
+      saveBackupSnapshot();
+      if (result.codeSessions.length > 0) {
+        setCodeSessions((prev) => [...prev, ...result.codeSessions]);
+        setActiveCodeId(result.codeSessions[0].id);
+        setHistoriesById((prev) => {
+          const next = { ...prev };
+          for (const s of result.codeSessions) {
+            next[s.id] = { stack: [s.content], index: 0 };
+          }
+          return next;
+        });
+      }
+      if (result.compareSessions.length > 0) {
+        setCompareSessions((prev) => [...prev, ...result.compareSessions]);
+        setActiveCompareId(result.compareSessions[0].id);
+      }
+      const total = result.codeSessions.length + result.compareSessions.length;
+      setImportNotice({
+        ok: true,
+        text: `Imported ${total} item${total === 1 ? '' : 's'} (${result.sourceLabel})`,
+      });
+      setTimeout(() => setImportNotice(null), 3200);
+    };
+    reader.readAsText(file);
+  }, [saveBackupSnapshot]);
+
   const handleCloseCodeTab = useCallback(
     (id: string) => {
+      saveBackupSnapshot();
       const result = removeSessionById(codeSessions, activeCodeId, id, () =>
         createCodeSession({ name: 'session-1.json', content: '{\n  \n}' }),
       );
@@ -550,7 +719,7 @@ export default function App() {
         return next;
       });
     },
-    [codeSessions, activeCodeId],
+    [codeSessions, activeCodeId, saveBackupSnapshot],
   );
 
   const handleRenameCodeTab = useCallback((id: string, nextName: string) => {
@@ -576,6 +745,7 @@ export default function App() {
 
   const handleCloseCompareTab = useCallback(
     (id: string) => {
+      saveBackupSnapshot();
       const result = removeSessionById(compareSessions, activeCompareId, id, () =>
         createCompareSession({
           name: 'Compare 1',
@@ -594,7 +764,7 @@ export default function App() {
         return next;
       });
     },
-    [compareSessions, activeCompareId],
+    [compareSessions, activeCompareId, saveBackupSnapshot],
   );
 
   const handleRenameCompareTab = useCallback((id: string, nextName: string) => {
@@ -832,6 +1002,27 @@ export default function App() {
     showNotice(`Loaded ${sample.label}`);
   };
 
+  const handleOpenSampleInNewTab = (sampleId: string) => {
+    const sample = JSON_SAMPLES.find((s) => s.id === sampleId);
+    if (!sample) return;
+    const created = createCodeSession({
+      name: sample.filename,
+      content: sample.content,
+      savedContent: sample.content,
+    });
+    setCodeSessions((prev) => [...prev, created]);
+    setActiveCodeId(created.id);
+    setHistoriesById((prev) => ({
+      ...prev,
+      [created.id]: { stack: [sample.content], index: 0 },
+    }));
+    if (viewMode === 'compare') {
+      setViewMode(window.innerWidth < 768 ? 'code' : 'split');
+    }
+    if (window.innerWidth < 768) setSidebarOpen(false);
+    showNotice(`Opened ${sample.label}`);
+  };
+
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDraggingFile(false);
@@ -894,6 +1085,8 @@ export default function App() {
         onViewModeChange={setViewMode}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onSaveLocal={() => {
           if (isCompare) {
             handleSaveCompareLeft();
@@ -903,6 +1096,7 @@ export default function App() {
           }
         }}
         onExportDisk={handleExport}
+        onExportCollection={() => setExportModalOpen(true)}
         onSendToUrl={() => setShareModalOpen(true)}
         canExport={
           isCompare
@@ -912,114 +1106,156 @@ export default function App() {
         }
       />
 
-      {/* Multi-session tab bar (separate tab lists for Code+Tree vs Compare) */}
-      {isCompare ? (
-        <SessionTabBar
-          tabs={compareSessions.map((s) => ({
-            id: s.id,
-            name: s.name,
-            dirty: s.leftContent !== s.leftSaved || s.rightContent !== s.rightSaved,
-          }))}
-          activeId={activeCompareSession.id}
-          ariaLabel="Compare session tabs"
-          addButtonLabel="New compare tab"
-          onSelect={setActiveCompareId}
-          onAdd={handleAddCompareTab}
-          onClose={handleCloseCompareTab}
-          onRename={handleRenameCompareTab}
-        />
-      ) : (
-        <SessionTabBar
-          tabs={codeSessions.map((s) => ({
-            id: s.id,
-            name: s.name,
-            dirty: s.content !== s.savedContent,
-          }))}
-          activeId={activeCodeSession.id}
-          ariaLabel="JSON session tabs"
-          addButtonLabel="New JSON tab"
-          onSelect={setActiveCodeId}
-          onAdd={handleAddCodeTab}
-          onClose={handleCloseCodeTab}
-          onRename={handleRenameCodeTab}
-        />
-      )}
-
-      {/* Insomnia-style HTTP request row per active tab */}
-      {isCompare ? (
-        <RequestBar
-          sessionName={activeCompareSession.name}
-          config={activeCompareSession.http}
-          bodyContent={compareRequestBody}
-          compareMode
-          response={responsesById[activeCompareSession.id] ?? null}
-          onConfigChange={(http) =>
-            updateCompareSession(activeCompareSession.id, (s) => ({ ...s, http }))
-          }
-          onResponseChange={(resp) =>
-            setResponsesById((prev) => ({ ...prev, [activeCompareSession.id]: resp }))
-          }
-          onLoadResponseIntoEditor={(jsonText) => {
-            updateCompareSession(activeCompareSession.id, (s) =>
-              compareBodyTarget === 'left'
-                ? { ...s, leftContent: jsonText }
-                : { ...s, rightContent: jsonText },
-            );
+      {/* Insomnia-style shell: collapsible left collections sidebar + workspace column */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <CollectionSidebar
+          open={sidebarOpen}
+          isCompareView={isCompare}
+          codeSessions={codeSessions}
+          activeCodeId={activeCodeSession.id}
+          compareSessions={compareSessions}
+          activeCompareId={activeCompareSession.id}
+          samples={JSON_SAMPLES}
+          lastCachedAt={lastCachedAt}
+          hasBackupSnapshot={backupSnapshot !== null}
+          importNotice={importNotice}
+          onClose={() => setSidebarOpen(false)}
+          onSelectCodeSession={(id) => {
+            setActiveCodeId(id);
+            if (isCompare) {
+              setViewMode(window.innerWidth < 768 ? 'code' : 'split');
+            }
+            if (window.innerWidth < 768) setSidebarOpen(false);
           }}
-          loadResponseLabel={
-            compareBodyTarget === 'left' ? 'Load to Original' : 'Load to Modified'
-          }
-        />
-      ) : (
-        <RequestBar
-          sessionName={activeCodeSession.name}
-          config={activeCodeSession.http}
-          bodyContent={content}
-          response={responsesById[activeCodeSession.id] ?? null}
-          onConfigChange={(http) =>
-            updateCodeSession(activeCodeSession.id, (s) => ({ ...s, http }))
-          }
-          onResponseChange={(resp) =>
-            setResponsesById((prev) => ({ ...prev, [activeCodeSession.id]: resp }))
-          }
-          onLoadResponseIntoEditor={(jsonText) => {
-            commitChange(jsonText, true);
-            showNotice('Loaded response JSON');
+          onAddCodeSession={() => {
+            handleAddCodeTab();
+            if (isCompare) {
+              setViewMode(window.innerWidth < 768 ? 'code' : 'split');
+            }
+            if (window.innerWidth < 768) setSidebarOpen(false);
           }}
-          loadResponseLabel="Load to editor"
+          onDeleteCodeSession={handleCloseCodeTab}
+          onSelectCompareSession={(id) => {
+            setActiveCompareId(id);
+            setViewMode('compare');
+            if (window.innerWidth < 768) setSidebarOpen(false);
+          }}
+          onAddCompareSession={() => {
+            handleAddCompareTab();
+            setViewMode('compare');
+            if (window.innerWidth < 768) setSidebarOpen(false);
+          }}
+          onDeleteCompareSession={handleCloseCompareTab}
+          onOpenSample={handleOpenSampleInNewTab}
+          onImportCollectionFile={handleImportCollectionFile}
+          onOpenExportModal={() => setExportModalOpen(true)}
+          onRestoreBackup={handleRestoreBackup}
         />
-      )}
 
-      {!isCompare && (
-        <Toolbar
-          filename={filename}
-          onFilenameChange={(nextName) =>
-            updateCodeSession(activeCodeSession.id, (s) => ({ ...s, name: nextName }))
-          }
-          indent={indent}
-          onIndentChange={setIndent}
-          isValid={validation.ok}
-          isEmpty={content.trim().length === 0}
-          copied={copied}
-          canUndo={activeHistory.index > 0}
-          canRedo={activeHistory.index < activeHistory.stack.length - 1}
-          hasFoldableBlocks={hasFoldableBlocks}
-          onBeautify={handleBeautify}
-          onMinify={handleMinify}
-          onSortKeys={handleSortKeys}
-          onCollapseAll={handleCollapseAll}
-          onExpandAll={handleExpandAll}
-          onCopy={handleCopy}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          onClear={() => commitChange('', true)}
-          onImportFile={handleImportFile}
-          onSelectSample={handleSelectSample}
-        />
-      )}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Multi-session tab bar (separate tab lists for Code+Tree vs Compare) */}
+          {isCompare ? (
+            <SessionTabBar
+              tabs={compareSessions.map((s) => ({
+                id: s.id,
+                name: s.name,
+                dirty: s.leftContent !== s.leftSaved || s.rightContent !== s.rightSaved,
+              }))}
+              activeId={activeCompareSession.id}
+              ariaLabel="Compare session tabs"
+              addButtonLabel="New compare tab"
+              onSelect={setActiveCompareId}
+              onAdd={handleAddCompareTab}
+              onClose={handleCloseCompareTab}
+              onRename={handleRenameCompareTab}
+            />
+          ) : (
+            <SessionTabBar
+              tabs={codeSessions.map((s) => ({
+                id: s.id,
+                name: s.name,
+                dirty: s.content !== s.savedContent,
+              }))}
+              activeId={activeCodeSession.id}
+              ariaLabel="JSON session tabs"
+              addButtonLabel="New JSON tab"
+              onSelect={setActiveCodeId}
+              onAdd={handleAddCodeTab}
+              onClose={handleCloseCodeTab}
+              onRename={handleRenameCodeTab}
+            />
+          )}
 
-      {/* Main workspace */}
-      <main ref={workspaceRef} className="relative flex-1 min-h-0 flex overflow-hidden">
+          {/* Insomnia-style HTTP request row per active tab */}
+          {isCompare ? (
+            <RequestBar
+              sessionName={activeCompareSession.name}
+              config={activeCompareSession.http}
+              bodyContent={compareRequestBody}
+              compareMode
+              response={responsesById[activeCompareSession.id] ?? null}
+              onConfigChange={(http) =>
+                updateCompareSession(activeCompareSession.id, (s) => ({ ...s, http }))
+              }
+              onResponseChange={(resp) =>
+                setResponsesById((prev) => ({ ...prev, [activeCompareSession.id]: resp }))
+              }
+              onLoadResponseIntoEditor={(jsonText) => {
+                updateCompareSession(activeCompareSession.id, (s) =>
+                  compareBodyTarget === 'left'
+                    ? { ...s, leftContent: jsonText }
+                    : { ...s, rightContent: jsonText },
+                );
+              }}
+              loadResponseLabel={
+                compareBodyTarget === 'left' ? 'Load to Original' : 'Load to Modified'
+              }
+            />
+          ) : (
+            <RequestBar
+              sessionName={activeCodeSession.name}
+              config={activeCodeSession.http}
+              bodyContent={content}
+              response={responsesById[activeCodeSession.id] ?? null}
+              onConfigChange={(http) =>
+                updateCodeSession(activeCodeSession.id, (s) => ({ ...s, http }))
+              }
+              onResponseChange={(resp) =>
+                setResponsesById((prev) => ({ ...prev, [activeCodeSession.id]: resp }))
+              }
+              onLoadResponseIntoEditor={(jsonText) => {
+                commitChange(jsonText, true);
+                showNotice('Loaded response JSON');
+              }}
+              loadResponseLabel="Load to editor"
+            />
+          )}
+
+          {/* Merged single-row Toolbar (no filename input; double-tap/double-click tab to rename) */}
+          {!isCompare && (
+            <Toolbar
+              indent={indent}
+              onIndentChange={setIndent}
+              isValid={validation.ok}
+              isEmpty={content.trim().length === 0}
+              copied={copied}
+              canUndo={activeHistory.index > 0}
+              canRedo={activeHistory.index < activeHistory.stack.length - 1}
+              hasFoldableBlocks={hasFoldableBlocks}
+              onBeautify={handleBeautify}
+              onMinify={handleMinify}
+              onSortKeys={handleSortKeys}
+              onCollapseAll={handleCollapseAll}
+              onExpandAll={handleExpandAll}
+              onCopy={handleCopy}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onClear={() => commitChange('', true)}
+            />
+          )}
+
+          {/* Main workspace */}
+          <main ref={workspaceRef} className="relative flex-1 min-h-0 flex overflow-hidden">
         {isCompare ? (
           <div className="flex-1 min-h-0 min-w-0">
             <JsonCompareView
@@ -1222,28 +1458,37 @@ export default function App() {
             </div>
           </div>
         )}
-      </main>
+          </main>
 
-      {!isCompare && (
-        <StatusBar
-          isValid={validation.ok}
-          isEmpty={!validation.ok && validation.isEmpty}
-          errorLine={validation.ok ? null : validation.line}
-          errorColumn={validation.ok ? null : validation.column}
-          cursorLine={cursorLine}
-          cursorColumn={cursorColumn}
-          stats={stats}
-          onJumpToError={() => {
-            if (viewMode === 'tree') setViewMode('code');
-            setJumpToErrorTick((t) => t + 1);
-          }}
-        />
-      )}
+          {!isCompare && (
+            <StatusBar
+              isValid={validation.ok}
+              isEmpty={!validation.ok && validation.isEmpty}
+              errorLine={validation.ok ? null : validation.line}
+              errorColumn={validation.ok ? null : validation.column}
+              cursorLine={cursorLine}
+              cursorColumn={cursorColumn}
+              stats={stats}
+              onJumpToError={() => {
+                if (viewMode === 'tree') setViewMode('code');
+                setJumpToErrorTick((t) => t + 1);
+              }}
+            />
+          )}
+        </div>
+      </div>
 
       <SendToUrlModal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
         payload={sharePayload}
+      />
+
+      <ExportCollectionModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        codeSessions={codeSessions}
+        compareSessions={compareSessions}
       />
     </div>
   );
