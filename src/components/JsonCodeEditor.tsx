@@ -1,5 +1,13 @@
 import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { ChevronDown, ChevronRight, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Replace,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   FoldRange,
   IndentOption,
@@ -8,6 +16,15 @@ import {
   getHiddenLines,
   tokenizeJsonLine,
 } from '../utils/jsonEngine';
+import {
+  deleteSelectedLines,
+  duplicateLines,
+  findAllMatches,
+  getOffsetForLine,
+  moveLinesDown,
+  moveLinesUp,
+  replaceAllMatches,
+} from '../utils/editorShortcuts';
 
 interface JsonCodeEditorProps {
   value: string;
@@ -22,6 +39,8 @@ interface JsonCodeEditorProps {
   onUnfoldAllAndEdit: () => void;
   onFoldRangesChange?: (ranges: Map<number, FoldRange>) => void;
   onCursorChange?: (line: number, column: number) => void;
+  onFormatRequest?: () => void;
+  findTriggerTick?: number;
 }
 
 function getTokenClass(type: JsonToken['type']): string {
@@ -70,13 +89,28 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
   onUnfoldAllAndEdit,
   onFoldRangesChange,
   onCursorChange,
+  onFormatRequest,
+  findTriggerTick = 0,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const gotoInputRef = useRef<HTMLInputElement | null>(null);
+
   const [activeLine, setActiveLine] = useState<number>(1);
   const [focusLineAfterUnfold, setFocusLineAfterUnfold] = useState<number | null>(null);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [showReplace, setShowReplace] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceValue, setReplaceValue] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [currentMatchIdx, setCurrentMatchIdx] = useState(0);
+
+  const [gotoOpen, setGotoOpen] = useState(false);
+  const [gotoInput, setGotoInput] = useState('');
 
   const lines = useMemo(() => value.split('\n'), [value]);
   const foldRanges = useMemo(() => computeFoldRanges(value), [value]);
@@ -101,6 +135,28 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
   }, [collapsedLines, foldRanges, hiddenLines]);
 
   const hasActiveFolds = visibleCollapsedCount > 0;
+
+  const matches = useMemo(
+    () => (findOpen && findQuery ? findAllMatches(value, findQuery, caseSensitive) : []),
+    [findOpen, findQuery, value, caseSensitive],
+  );
+
+  useEffect(() => {
+    if (matches.length === 0) {
+      setCurrentMatchIdx(0);
+    } else if (currentMatchIdx >= matches.length) {
+      setCurrentMatchIdx(0);
+    }
+  }, [matches.length, currentMatchIdx]);
+
+  // Open Find bar from external trigger button (mobile friendly)
+  useEffect(() => {
+    if (findTriggerTick === 0) return;
+    setGotoOpen(false);
+    setFindOpen(true);
+    if (hasActiveFolds) onUnfoldAllAndEdit();
+    requestAnimationFrame(() => findInputRef.current?.focus());
+  }, [findTriggerTick, hasActiveFolds, onUnfoldAllAndEdit]);
 
   // Restore focus and scroll when unfolding via clicking a folded line body
   useEffect(() => {
@@ -170,10 +226,171 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
     }
   };
 
+  const selectRangeAndScroll = useCallback(
+    (start: number, end: number, focusTextarea = true) => {
+      const el = textareaRef.current;
+      if (!el) return;
+      if (focusTextarea) el.focus();
+      el.setSelectionRange(start, end);
+      const before = el.value.slice(0, start);
+      const lineNum = before.split('\n').length;
+      const targetTop = Math.max(0, (lineNum - 4) * 22);
+      el.scrollTop = targetTop;
+      if (highlightRef.current) highlightRef.current.scrollTop = targetTop;
+      if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
+      setActiveLine(lineNum);
+      const lastNewline = before.lastIndexOf('\n');
+      onCursorChange?.(lineNum, start - lastNewline);
+    },
+    [onCursorChange],
+  );
+
+  const navigateMatch = useCallback(
+    (direction: 1 | -1) => {
+      if (matches.length === 0) return;
+      const nextIdx = (currentMatchIdx + direction + matches.length) % matches.length;
+      setCurrentMatchIdx(nextIdx);
+      const match = matches[nextIdx];
+      selectRangeAndScroll(match.start, match.end, false);
+    },
+    [matches, currentMatchIdx, selectRangeAndScroll],
+  );
+
+  const handleReplaceCurrent = useCallback(() => {
+    if (matches.length === 0 || !findQuery) return;
+    const match = matches[currentMatchIdx] ?? matches[0];
+    const nextText = value.slice(0, match.start) + replaceValue + value.slice(match.end);
+    onChange(nextText);
+    const nextPos = match.start + replaceValue.length;
+    requestAnimationFrame(() => selectRangeAndScroll(nextPos, nextPos, false));
+  }, [matches, currentMatchIdx, findQuery, replaceValue, value, onChange, selectRangeAndScroll]);
+
+  const handleReplaceAll = useCallback(() => {
+    if (!findQuery) return;
+    const res = replaceAllMatches(value, findQuery, replaceValue, caseSensitive);
+    if (res.count > 0) {
+      onChange(res.text);
+      setCurrentMatchIdx(0);
+    }
+  }, [findQuery, replaceValue, value, caseSensitive, onChange]);
+
+  const handleGotoSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number.parseInt(gotoInput, 10);
+    if (!Number.isFinite(num) || num < 1) return;
+    const offset = getOffsetForLine(value, num);
+    setGotoOpen(false);
+    setGotoInput('');
+    requestAnimationFrame(() => selectRangeAndScroll(offset, offset, true));
+  };
+
+  const applyEditResult = (res: { text: string; selStart: number; selEnd: number }, el: HTMLTextAreaElement) => {
+    onChange(res.text);
+    requestAnimationFrame(() => {
+      el.setSelectionRange(res.selStart, res.selEnd);
+      updateCursor(el);
+    });
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    const mod = e.metaKey || e.ctrlKey;
+    const keyLower = e.key.toLowerCase();
+
+    // Ctrl/Cmd + F -> Find
+    if (mod && !e.altKey && keyLower === 'f') {
+      e.preventDefault();
+      const selected = value.slice(el.selectionStart, el.selectionEnd);
+      if (selected && !selected.includes('\n')) setFindQuery(selected);
+      setGotoOpen(false);
+      setFindOpen(true);
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      });
+      return;
+    }
+
+    // Ctrl/Cmd + H -> Find and Replace
+    if (mod && !e.altKey && keyLower === 'h') {
+      e.preventDefault();
+      const selected = value.slice(el.selectionStart, el.selectionEnd);
+      if (selected && !selected.includes('\n')) setFindQuery(selected);
+      setGotoOpen(false);
+      setFindOpen(true);
+      setShowReplace(true);
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      });
+      return;
+    }
+
+    // Ctrl/Cmd + G -> Go to line
+    if (mod && !e.altKey && keyLower === 'g') {
+      e.preventDefault();
+      setFindOpen(false);
+      setGotoOpen(true);
+      setGotoInput(String(activeLine));
+      requestAnimationFrame(() => {
+        gotoInputRef.current?.focus();
+        gotoInputRef.current?.select();
+      });
+      return;
+    }
+
+    // Alt + ArrowUp / ArrowDown -> Move line(s) up/down
+    if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const res =
+        e.key === 'ArrowUp'
+          ? moveLinesUp(value, el.selectionStart, el.selectionEnd)
+          : moveLinesDown(value, el.selectionStart, el.selectionEnd);
+      if (res.text !== value) applyEditResult(res, el);
+      return;
+    }
+
+    // Shift + Alt + ArrowUp / ArrowDown -> Duplicate line(s)
+    if (e.altKey && !mod && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const res = duplicateLines(
+        value,
+        el.selectionStart,
+        el.selectionEnd,
+        e.key === 'ArrowUp' ? 'up' : 'down',
+      );
+      applyEditResult(res, el);
+      return;
+    }
+
+    // Shift + Alt + F -> Format / Beautify JSON
+    if (e.altKey && e.shiftKey && !mod && keyLower === 'f') {
+      e.preventDefault();
+      onFormatRequest?.();
+      return;
+    }
+
+    // Ctrl/Cmd + Shift + K -> Delete line(s)
+    if (mod && e.shiftKey && !e.altKey && keyLower === 'k') {
+      e.preventDefault();
+      const res = deleteSelectedLines(value, el.selectionStart, el.selectionEnd);
+      applyEditResult(res, el);
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (findOpen) {
+        setFindOpen(false);
+        return;
+      }
+      if (gotoOpen) {
+        setGotoOpen(false);
+        return;
+      }
+    }
+
     if (e.key === 'Tab') {
       e.preventDefault();
-      const el = e.currentTarget;
       const start = el.selectionStart;
       const end = el.selectionEnd;
       const pad = indent === 'tab' ? '\t' : ' '.repeat(indent);
@@ -211,6 +428,186 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-white dark:bg-slate-950">
+      {/* Compact Find & Replace bar (Ctrl+F / Ctrl+H) */}
+      {findOpen && (
+        <div
+          role="region"
+          aria-label="Find and replace"
+          className="px-3 py-1.5 flex flex-col gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowReplace((prev) => !prev)}
+              aria-label={showReplace ? 'Hide replace' : 'Show replace'}
+              aria-expanded={showReplace}
+              title="Toggle replace (Ctrl+H)"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <Replace className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="relative flex-1 min-w-[140px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <input
+                ref={findInputRef}
+                type="text"
+                aria-label="Find in JSON"
+                value={findQuery}
+                onChange={(e) => {
+                  setFindQuery(e.target.value);
+                  setCurrentMatchIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    navigateMatch(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape') {
+                    setFindOpen(false);
+                    textareaRef.current?.focus();
+                  }
+                }}
+                placeholder="Find..."
+                className="w-full h-7 pl-7 pr-12 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+              />
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                {findQuery ? (matches.length > 0 ? `${currentMatchIdx + 1}/${matches.length}` : '0') : ''}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCaseSensitive((prev) => !prev)}
+              aria-pressed={caseSensitive}
+              title="Match case"
+              className={`h-7 px-2 rounded text-[11px] font-mono font-semibold border transition-colors cursor-pointer shrink-0 ${
+                caseSensitive
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Aa
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateMatch(-1)}
+              disabled={matches.length === 0}
+              aria-label="Previous match"
+              className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateMatch(1)}
+              disabled={matches.length === 0}
+              aria-label="Next match"
+              className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen(false);
+                textareaRef.current?.focus();
+              }}
+              aria-label="Close find bar"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {showReplace && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-8">
+              <input
+                type="text"
+                aria-label="Replace with"
+                value={replaceValue}
+                onChange={(e) => setReplaceValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleReplaceCurrent();
+                  } else if (e.key === 'Escape') {
+                    setFindOpen(false);
+                    textareaRef.current?.focus();
+                  }
+                }}
+                placeholder="Replace with..."
+                className="flex-1 min-w-[140px] h-7 px-2 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={handleReplaceCurrent}
+                disabled={matches.length === 0}
+                className="h-7 px-2.5 rounded text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                Replace
+              </button>
+              <button
+                type="button"
+                onClick={handleReplaceAll}
+                disabled={matches.length === 0}
+                className="h-7 px-2.5 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                Replace all
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Compact Go-to-Line bar (Ctrl+G) */}
+      {gotoOpen && (
+        <form
+          onSubmit={handleGotoSubmit}
+          aria-label="Go to line"
+          className="px-3 py-1.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0 text-xs"
+        >
+          <label htmlFor="goto-line-input" className="text-slate-600 dark:text-slate-300 whitespace-nowrap">
+            Go to line (1–{lines.length}):
+          </label>
+          <input
+            id="goto-line-input"
+            ref={gotoInputRef}
+            type="number"
+            min={1}
+            max={lines.length}
+            value={gotoInput}
+            onChange={(e) => setGotoInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setGotoOpen(false);
+                textareaRef.current?.focus();
+              }
+            }}
+            className="w-20 h-7 px-2 font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+          />
+          <button
+            type="submit"
+            className="h-7 px-2.5 rounded font-medium bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+          >
+            Jump
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setGotoOpen(false);
+              textareaRef.current?.focus();
+            }}
+            aria-label="Close go to line bar"
+            className="ml-auto h-7 w-7 inline-flex items-center justify-center rounded text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      )}
+
       {/* Error banner */}
       {errorMessage && !errorIsEmpty && (
         <div
