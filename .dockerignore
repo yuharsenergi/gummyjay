@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+.playwright-cli
+.aistudio
+*.log
+Dockerfile
+docker-compose.yml
+nginx.conf
+README.md

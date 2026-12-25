@@ -1,0 +1,6 @@
+{
+  "name": "JSON Workbench",
+  "description": "Web-based TypeScript JSON editor with beautify, minify, collapsible syntax highlighting, interactive tree view, dark mode, and file export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
