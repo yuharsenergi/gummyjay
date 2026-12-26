@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Download,
   FolderOutput,
+  Info,
   Link2,
   Moon,
   PanelLeft,
@@ -24,6 +25,7 @@ interface HeaderProps {
   onExportDisk: () => void;
   onExportCollection: () => void;
   onSendToUrl: () => void;
+  onOpenAbout: () => void;
   canExport: boolean;
 }
 
@@ -38,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   onExportDisk,
   onExportCollection,
   onSendToUrl,
+  onOpenAbout,
   canExport,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -65,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
     'w-full px-3 py-2 flex items-center gap-2.5 text-xs font-medium text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
 
   return (
-    <header className="h-14 px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+    <header className="h-14 px-2 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
       {/* Zone 1: Sidebar toggle + Brand wordmark */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         <button
@@ -121,8 +124,19 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </nav>
 
-      {/* Zone 3: Theme toggle + Save & Share dropdown matching JSON Editor Online style */}
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      {/* Zone 3: About + Theme toggle + Save & Share dropdown */}
+      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          aria-label="About JSON Workbench"
+          title="About JSON Workbench"
+          className="h-8 w-8 sm:h-9 lg:w-auto lg:px-3 inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span className="hidden lg:inline">About</span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleTheme}
@@ -140,7 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Save and share options"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="h-8 sm:h-9 px-2.5 sm:px-3.5 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-8 sm:h-9 px-2 sm:px-3.5 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Save &amp; Share</span>

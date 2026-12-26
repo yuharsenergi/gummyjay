@@ -10,6 +10,7 @@ import { JsonCodeEditor } from './components/JsonCodeEditor';
 import { JsonTreeView } from './components/JsonTreeView';
 import { JsonCompareView } from './components/JsonCompareView';
 import { SendToUrlModal } from './components/SendToUrlModal';
+import { AboutModal } from './components/AboutModal';
 import { StatusBar } from './components/StatusBar';
 import { JSON_SAMPLES } from './data/samples';
 import { SharePayload, decodeSharePayloadFromHash } from './utils/urlShare';
@@ -407,6 +408,7 @@ export default function App() {
   const [jumpToErrorTick, setJumpToErrorTick] = useState<number>(0);
   const [findTriggerTick, setFindTriggerTick] = useState<number>(0);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState<boolean>(false);
 
   const foldRangesRef = useRef<Map<number, FoldRange>>(new Map());
   const [hasFoldableBlocks, setHasFoldableBlocks] = useState<boolean>(true);
@@ -1098,6 +1100,7 @@ export default function App() {
         onExportDisk={handleExport}
         onExportCollection={() => setExportModalOpen(true)}
         onSendToUrl={() => setShareModalOpen(true)}
+        onOpenAbout={() => setAboutModalOpen(true)}
         canExport={
           isCompare
             ? activeCompareSession.leftContent.trim().length > 0 ||
@@ -1489,6 +1492,11 @@ export default function App() {
         onClose={() => setExportModalOpen(false)}
         codeSessions={codeSessions}
         compareSessions={compareSessions}
+      />
+
+      <AboutModal
+        open={aboutModalOpen}
+        onClose={() => setAboutModalOpen(false)}
       />
     </div>
   );
