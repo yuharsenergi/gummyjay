@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCurlCommand,
   buildHeadersObject,
   countActiveHeaders,
   createDefaultHeaders,
@@ -133,3 +134,90 @@ test('executeHttpRequest omits body on GET and reports mixed-content hint', asyn
   assert.equal(result.status, 0);
   assert.match(result.errorHint ?? '', /mixed content/i);
 });
+
+test('buildCurlCommand generates POSIX-safe cURL commands with headers and body', () => {
+  const postRes = buildCurlCommand(
+    {
+      method: 'POST',
+      url: 'localhost:8080/orders',
+      headers: [
+        { id: '1', key: 'Content-Type', value: 'application/json', enabled: true },
+        { id: '2', key: 'X-Note', value: "it's", enabled: true },
+        { id: '3', key: 'X-Off', value: 'skip', enabled: false },
+      ],
+    },
+    '{"msg":"o\'k"}',
+  );
+  assert.equal(postRes.ok, true);
+  if (postRes.ok) {
+    assert.match(postRes.command, /^curl -i -X POST 'http:\/\/localhost:8080\/orders'/);
+    assert.match(postRes.command, /-H 'Content-Type: application\/json'/);
+    assert.match(postRes.command, /-H 'X-Note: it'\\''s'/);
+    assert.doesNotMatch(postRes.command, /X-Off/);
+    assert.match(postRes.command, /--data-raw '\{"msg":"o'\\''k"\}'/);
+  }
+
+  const getRes = buildCurlCommand(
+    { method: 'GET', url: 'https://api.example.com/health', headers: [] },
+    '{"ignored":true}',
+  );
+  assert.equal(getRes.ok, true);
+  if (getRes.ok) {
+    assert.doesNotMatch(getRes.command, /--data-raw/);
+  }
+
+  assert.equal(
+    buildCurlCommand({ method: 'POST', url: 'http://', headers: [] }, '{}').ok,
+    false,
+  );
+});
+
+test('executeHttpRequest sends POST /api/proxy when useProxy is enabled', async () => {
+  let seenUrl = '';
+  let seenBody: Record<string, unknown> | null = null;
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seenUrl = String(input);
+    seenBody = JSON.parse(String(init?.body || '{}'));
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        durationMs: 25,
+        sizeBytes: 15,
+        headers: { 'content-type': 'application/json' },
+        bodyText: '{"proxied":true}',
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    );
+  }) as typeof fetch;
+
+  const result = await executeHttpRequest(
+    {
+      method: 'POST',
+      url: 'https://api.example.com/webhook',
+      useProxy: true,
+      headers: [{ id: '1', key: 'Content-Type', value: 'application/json', enabled: true }],
+    },
+    '{"hello":"world"}',
+    { fetchImpl: mockFetch },
+  );
+
+  assert.equal(seenUrl, '/api/proxy');
+  assert.deepEqual(seenBody, {
+    method: 'POST',
+    url: 'https://api.example.com/webhook',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"hello":"world"}',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 200);
+  assert.equal(result.viaProxy, true);
+  assert.equal(result.isJson, true);
+  assert.match(result.bodyText, /"proxied": true/);
+});
+

@@ -41,6 +41,9 @@ interface JsonCodeEditorProps {
   onCursorChange?: (line: number, column: number) => void;
   onFormatRequest?: () => void;
   findTriggerTick?: number;
+  lineHeightPx?: number;
+  wordWrap?: boolean;
+  showLineNumbers?: boolean;
 }
 
 function getTokenClass(type: JsonToken['type']): string {
@@ -91,6 +94,9 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
   onCursorChange,
   onFormatRequest,
   findTriggerTick = 0,
+  lineHeightPx = 22,
+  wordWrap = false,
+  showLineNumbers = true,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -170,18 +176,18 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
       }
       textareaRef.current.focus();
       textareaRef.current.setSelectionRange(pos, pos);
-      const top = Math.max(0, (targetLine - 3) * 22);
+      const top = Math.max(0, (targetLine - 3) * lineHeightPx);
       textareaRef.current.scrollTop = top;
       if (highlightRef.current) highlightRef.current.scrollTop = top;
       if (gutterRef.current) gutterRef.current.scrollTop = top;
       setActiveLine(targetLine + 1);
     }
-  }, [hasActiveFolds, focusLineAfterUnfold, value]);
+  }, [hasActiveFolds, focusLineAfterUnfold, value, lineHeightPx]);
 
   // Jump to error line when requested
   useEffect(() => {
     if (jumpToErrorTick === 0 || !errorLine) return;
-    const targetTop = Math.max(0, (errorLine - 4) * 22);
+    const targetTop = Math.max(0, (errorLine - 4) * lineHeightPx);
     if (hasActiveFolds) {
       setFocusLineAfterUnfold(Math.max(0, errorLine - 1));
       onUnfoldAllAndEdit();
@@ -200,7 +206,7 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
       textareaRef.current.setSelectionRange(offset, offset);
       setActiveLine(errorLine);
     }
-  }, [jumpToErrorTick, errorLine, hasActiveFolds, onUnfoldAllAndEdit, value]);
+  }, [jumpToErrorTick, errorLine, hasActiveFolds, onUnfoldAllAndEdit, value, lineHeightPx]);
 
   const updateCursor = useCallback(
     (el: HTMLTextAreaElement) => {
@@ -234,7 +240,7 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
       el.setSelectionRange(start, end);
       const before = el.value.slice(0, start);
       const lineNum = before.split('\n').length;
-      const targetTop = Math.max(0, (lineNum - 4) * 22);
+      const targetTop = Math.max(0, (lineNum - 4) * lineHeightPx);
       el.scrollTop = targetTop;
       if (highlightRef.current) highlightRef.current.scrollTop = targetTop;
       if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
@@ -242,7 +248,7 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
       const lastNewline = before.lastIndexOf('\n');
       onCursorChange?.(lineNum, start - lastNewline);
     },
-    [onCursorChange],
+    [onCursorChange, lineHeightPx],
   );
 
   const navigateMatch = useCallback(
@@ -626,7 +632,7 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
                 if (hasActiveFolds) {
                   onUnfoldAllAndEdit();
                 } else if (textareaRef.current) {
-                  const targetTop = Math.max(0, (errorLine - 4) * 22);
+                  const targetTop = Math.max(0, (errorLine - 4) * lineHeightPx);
                   textareaRef.current.scrollTop = targetTop;
                   if (highlightRef.current) highlightRef.current.scrollTop = targetTop;
                   if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
@@ -660,51 +666,55 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
       {/* Main editor surface */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {/* Gutter with line numbers and fold toggles */}
-        <div
-          ref={gutterRef}
-          aria-hidden={false}
-          className="w-[68px] shrink-0 overflow-hidden select-none bg-slate-50 dark:bg-slate-900/80 border-r border-slate-200 dark:border-slate-800 py-3"
-        >
-          {lines.map((_, lineIdx) => {
-            if (hiddenLines.has(lineIdx)) return null;
-            const range = foldRanges.get(lineIdx);
-            const isCollapsed = collapsedLines.has(lineIdx) && Boolean(range);
-            const isError = errorLine === lineIdx + 1 && !errorIsEmpty;
-            const isActive = !hasActiveFolds && activeLine === lineIdx + 1;
+        {showLineNumbers && !wordWrap && (
+          <div
+            ref={gutterRef}
+            aria-hidden={false}
+            data-testid="editor-line-gutter"
+            className="w-[68px] shrink-0 overflow-hidden select-none bg-slate-50 dark:bg-slate-900/80 border-r border-slate-200 dark:border-slate-800 py-3"
+          >
+            {lines.map((_, lineIdx) => {
+              if (hiddenLines.has(lineIdx)) return null;
+              const range = foldRanges.get(lineIdx);
+              const isCollapsed = collapsedLines.has(lineIdx) && Boolean(range);
+              const isError = errorLine === lineIdx + 1 && !errorIsEmpty;
+              const isActive = !hasActiveFolds && activeLine === lineIdx + 1;
 
-            return (
-              <div
-                key={lineIdx}
-                className={`code-metrics flex items-center justify-end pr-2 pl-1.5 h-[22px] ${
-                  isError
-                    ? 'bg-red-100/80 dark:bg-red-900/40 text-red-700 dark:text-red-300 font-semibold'
-                    : isActive
-                      ? 'bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-slate-100'
-                      : 'text-slate-400 dark:text-slate-500'
-                }`}
-              >
-                <span className="tabular-nums text-[12px] leading-none mr-1">{lineIdx + 1}</span>
-                {range ? (
-                  <button
-                    type="button"
-                    onClick={() => onToggleFold(lineIdx)}
-                    aria-label={isCollapsed ? `Expand line ${lineIdx + 1}` : `Collapse line ${lineIdx + 1}`}
-                    aria-expanded={!isCollapsed}
-                    className="w-4 h-4 flex items-center justify-center rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer"
-                  >
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                ) : (
-                  <span className="w-4 h-4 shrink-0" aria-hidden="true" />
-                )}
-              </div>
-            );
-          })}
-        </div>
+              return (
+                <div
+                  key={lineIdx}
+                  style={{ height: `${lineHeightPx}px` }}
+                  className={`code-metrics flex items-center justify-end pr-2 pl-1.5 ${
+                    isError
+                      ? 'bg-red-100/80 dark:bg-red-900/40 text-red-700 dark:text-red-300 font-semibold'
+                      : isActive
+                        ? 'bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-slate-100'
+                        : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  <span className="tabular-nums text-[12px] leading-none mr-1">{lineIdx + 1}</span>
+                  {range ? (
+                    <button
+                      type="button"
+                      onClick={() => onToggleFold(lineIdx)}
+                      aria-label={isCollapsed ? `Expand line ${lineIdx + 1}` : `Collapse line ${lineIdx + 1}`}
+                      aria-expanded={!isCollapsed}
+                      className="w-4 h-4 flex items-center justify-center rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  ) : (
+                    <span className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Code surface: either live editable overlay (no folds) or interactive folded view */}
         {!hasActiveFolds ? (
@@ -713,7 +723,9 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
               ref={highlightRef}
               aria-hidden="true"
               style={{ tabSize: tabSizeValue }}
-              className="code-metrics pointer-events-none absolute inset-0 m-0 py-3 px-4 overflow-hidden whitespace-pre text-slate-900 dark:text-slate-100"
+              className={`code-metrics pointer-events-none absolute inset-0 m-0 py-3 px-4 overflow-hidden text-slate-900 dark:text-slate-100 ${
+                wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+              }`}
             >
               {lines.map((line, lineIdx) => {
                 const isError = errorLine === lineIdx + 1 && !errorIsEmpty;
@@ -721,7 +733,8 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
                 return (
                   <div
                     key={lineIdx}
-                    className={`h-[22px] min-w-full w-max ${
+                    style={wordWrap ? { minHeight: `${lineHeightPx}px` } : { height: `${lineHeightPx}px` }}
+                    className={`${wordWrap ? 'w-full' : 'min-w-full w-max'} ${
                       isError
                         ? 'bg-red-100/60 dark:bg-red-900/25'
                         : isActive
@@ -752,9 +765,12 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
               autoCapitalize="off"
               autoComplete="off"
               autoCorrect="off"
+              wrap={wordWrap ? 'soft' : 'off'}
               style={{ tabSize: tabSizeValue }}
               placeholder='{\n  "key": "value"\n}'
-              className="code-metrics code-font relative z-10 w-full h-full m-0 py-3 px-4 resize-none overflow-auto whitespace-pre bg-transparent text-transparent caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:outline-none selection:bg-blue-500/25"
+              className={`code-metrics code-font relative z-10 w-full h-full m-0 py-3 px-4 resize-none overflow-auto bg-transparent text-transparent caret-slate-900 dark:caret-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:outline-none selection:bg-blue-500/25 ${
+                wordWrap ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'whitespace-pre'
+              }`}
             />
           </div>
         ) : (
@@ -766,7 +782,9 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
               }
             }}
             data-testid="json-folded-view"
-            className="code-metrics flex-1 min-w-0 min-h-0 overflow-auto py-3 px-4 whitespace-pre text-slate-900 dark:text-slate-100"
+            className={`code-metrics flex-1 min-w-0 min-h-0 overflow-auto py-3 px-4 text-slate-900 dark:text-slate-100 ${
+              wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+            }`}
             style={{ tabSize: tabSizeValue }}
           >
             {lines.map((line, lineIdx) => {
@@ -786,7 +804,8 @@ export const JsonCodeEditor: React.FC<JsonCodeEditorProps> = ({
               return (
                 <div
                   key={lineIdx}
-                  className={`h-[22px] min-w-max flex items-center ${
+                  style={wordWrap ? { minHeight: `${lineHeightPx}px` } : { height: `${lineHeightPx}px` }}
+                  className={`${wordWrap ? 'flex flex-wrap items-center' : 'min-w-max flex items-center'} ${
                     isError ? 'bg-red-100/60 dark:bg-red-900/25' : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
                   }`}
                 >

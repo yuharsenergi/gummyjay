@@ -31,6 +31,7 @@ interface JsonTreeViewProps {
   errorIsEmpty: boolean;
   onUpdateRoot: (next: JsonValue) => void;
   onLoadSample?: () => void;
+  showQuotes?: boolean;
 }
 
 interface TreeNodeProps {
@@ -48,6 +49,7 @@ interface TreeNodeProps {
   onUpdateValue: (path: JsonPathSegment[], next: JsonValue) => void;
   onDelete: (path: JsonPathSegment[]) => void;
   onAddChild: (path: JsonPathSegment[], key: string | null, value: JsonValue) => void;
+  showQuotes: boolean;
 }
 
 function isContainer(value: JsonValue): value is Record<string, JsonValue> | JsonValue[] {
@@ -69,6 +71,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
   onUpdateValue,
   onDelete,
   onAddChild,
+  showQuotes,
 }) => {
   const pathKey = serializePathKey(path);
   const isSelected = selectedPathKey === pathKey;
@@ -123,7 +126,11 @@ const TreeNode: React.FC<TreeNodeProps> = ({
 
   const renderPrimitiveValue = () => {
     if (typeof value === 'string') {
-      return <span className="text-emerald-700 dark:text-emerald-300 break-all">&quot;{value}&quot;</span>;
+      return (
+        <span className="text-emerald-700 dark:text-emerald-300 break-all">
+          {showQuotes ? `"${value}"` : value}
+        </span>
+      );
     }
     if (typeof value === 'number') {
       return <span className="text-amber-700 dark:text-amber-300 tabular-nums">{String(value)}</span>;
@@ -151,7 +158,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
       <div
         onClick={() => onSelect(path)}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
-        className={`group flex items-start gap-1.5 pr-3 py-1 text-[13px] leading-[22px] font-mono rounded-md transition-colors cursor-pointer ${
+        className={`group tree-metrics flex items-start gap-1.5 pr-3 py-1 rounded-md transition-colors cursor-pointer ${
           isMatch
             ? 'bg-amber-100/80 dark:bg-amber-900/35'
             : isSelected
@@ -190,7 +197,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                   : 'text-sky-700 dark:text-sky-300 font-medium'
               }
             >
-              {typeof nodeKey === 'number' ? `[${nodeKey}]` : `"${nodeKey}"`}
+              {typeof nodeKey === 'number' ? `[${nodeKey}]` : showQuotes ? `"${nodeKey}"` : nodeKey}
             </span>
             <span className="text-slate-400 dark:text-slate-500 mr-1.5">:</span>
           </span>
@@ -352,6 +359,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                 onUpdateValue={onUpdateValue}
                 onDelete={onDelete}
                 onAddChild={onAddChild}
+                showQuotes={showQuotes}
               />
             ))
           )}
@@ -379,6 +387,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   errorIsEmpty,
   onUpdateRoot,
   onLoadSample,
+  showQuotes = true,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedPath, setSelectedPath] = useState<JsonPathSegment[]>([]);
@@ -554,6 +563,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
               setSelectedPath([]);
             }}
             onAddChild={(p, k, v) => onUpdateRoot(addChildAtPath(parsed, p, k, v))}
+            showQuotes={showQuotes}
           />
         )}
       </div>

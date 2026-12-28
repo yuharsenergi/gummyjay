@@ -11,8 +11,19 @@ import { JsonTreeView } from './components/JsonTreeView';
 import { JsonCompareView } from './components/JsonCompareView';
 import { SendToUrlModal } from './components/SendToUrlModal';
 import { AboutModal } from './components/AboutModal';
+import { SettingsModal } from './components/SettingsModal';
+import { ThemeCustomizationModal } from './components/ThemeCustomizationModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { StatusBar } from './components/StatusBar';
 import { JSON_SAMPLES } from './data/samples';
+import {
+  DEFAULT_THEME_PREFS,
+  ThemePreferences,
+  applyThemePreferences,
+  getCodeLineHeightPx,
+  parseThemePreferences,
+  resolveIsDark,
+} from './utils/themeSettings';
 import { SharePayload, decodeSharePayloadFromHash } from './utils/urlShare';
 import { importCollectionFromJson } from './utils/collectionExport';
 import {
@@ -59,6 +70,7 @@ const STORAGE_KEYS = {
   lastCachedAt: 'json-workbench:last-cached-at',
   // Preferences
   theme: 'json-workbench:theme',
+  themePrefs: 'json-workbench:theme-prefs',
   indent: 'json-workbench:indent',
   viewMode: 'json-workbench:view-mode',
   sidebarOpen: 'json-workbench:sidebar-open',
@@ -105,15 +117,14 @@ interface HistoryEntry {
   index: number;
 }
 
-function readInitialTheme(): boolean {
+function readInitialThemePrefs(): ThemePreferences {
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.theme);
-    if (saved === 'dark') return true;
-    if (saved === 'light') return false;
+    const rawPrefs = localStorage.getItem(STORAGE_KEYS.themePrefs);
+    const legacy = localStorage.getItem(STORAGE_KEYS.theme);
+    return parseThemePreferences(rawPrefs, legacy);
   } catch {
-    // ignore storage errors
+    return { ...DEFAULT_THEME_PREFS };
   }
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 
 function readInitialIndent(): IndentOption {
@@ -379,7 +390,13 @@ export default function App() {
   const [compareRightSavedNotice, setCompareRightSavedNotice] = useState<string | null>(null);
   const codeUploadInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [isDark, setIsDark] = useState<boolean>(readInitialTheme);
+  const [themePrefs, setThemePrefs] = useState<ThemePreferences>(readInitialThemePrefs);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  );
+  const isDark = resolveIsDark(themePrefs.mode, systemPrefersDark);
   const [indent, setIndent] = useState<IndentOption>(readInitialIndent);
   const [viewMode, setViewMode] = useState<ViewMode>(readInitialViewMode);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(readInitialSidebarOpen);
@@ -409,6 +426,9 @@ export default function App() {
   const [findTriggerTick, setFindTriggerTick] = useState<number>(0);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
   const [aboutModalOpen, setAboutModalOpen] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState<boolean>(false);
 
   const foldRangesRef = useRef<Map<number, FoldRange>>(new Map());
   const [hasFoldableBlocks, setHasFoldableBlocks] = useState<boolean>(true);
@@ -461,15 +481,25 @@ export default function App() {
     };
   }, []);
 
-  // Sync dark mode class on <html>
+  // Listen to OS color scheme changes when Appearance mode is "system"
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Apply and persist theme preferences (mode, custom accent palette, editor font size)
+  useEffect(() => {
+    applyThemePreferences(themePrefs, isDark);
     try {
+      localStorage.setItem(STORAGE_KEYS.themePrefs, JSON.stringify(themePrefs));
       localStorage.setItem(STORAGE_KEYS.theme, isDark ? 'dark' : 'light');
     } catch {
       // ignore
     }
-  }, [isDark]);
+  }, [themePrefs, isDark]);
 
   // Persist multi-session tabs, view state, and cache timestamp so reopening browser restores everything
   useEffect(() => {
@@ -644,6 +674,45 @@ export default function App() {
       // ignore
     }
   }, [codeSessions, activeCodeId, compareSessions, activeCompareId]);
+
+  const handleDownloadSessionBackup = useCallback(() => {
+    const payload = {
+      format: 'json-workbench-session-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      themePreferences: themePrefs,
+      indent,
+      viewMode,
+      activeCodeId,
+      activeCompareId,
+      codeSessions,
+      compareSessions,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.download = `json-workbench-backup-${stamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    saveBackupSnapshot();
+    showNotice('Downloaded session backup');
+  }, [
+    themePrefs,
+    indent,
+    viewMode,
+    activeCodeId,
+    activeCompareId,
+    codeSessions,
+    compareSessions,
+    saveBackupSnapshot,
+    showNotice,
+  ]);
 
   const handleRestoreBackup = useCallback(() => {
     if (!backupSnapshot || backupSnapshot.codeSessions.length === 0) return;
@@ -1086,7 +1155,12 @@ export default function App() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         isDark={isDark}
-        onToggleTheme={() => setIsDark((prev) => !prev)}
+        onToggleTheme={() =>
+          setThemePrefs((prev) => ({
+            ...prev,
+            mode: isDark ? 'light' : 'dark',
+          }))
+        }
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onSaveLocal={() => {
@@ -1101,6 +1175,7 @@ export default function App() {
         onExportCollection={() => setExportModalOpen(true)}
         onSendToUrl={() => setShareModalOpen(true)}
         onOpenAbout={() => setAboutModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
         canExport={
           isCompare
             ? activeCompareSession.leftContent.trim().length > 0 ||
@@ -1407,6 +1482,9 @@ export default function App() {
                       setCursorLine(line);
                       setCursorColumn(col);
                     }}
+                    lineHeightPx={getCodeLineHeightPx(themePrefs)}
+                    wordWrap={themePrefs.wordWrap}
+                    showLineNumbers={themePrefs.showLineNumbers}
                   />
                 </div>
               </section>
@@ -1446,6 +1524,7 @@ export default function App() {
                     errorIsEmpty={!validation.ok && validation.isEmpty}
                     onUpdateRoot={handleUpdateFromTree}
                     onLoadSample={() => handleSelectSample(JSON_SAMPLES[0].id)}
+                    showQuotes={themePrefs.treeShowQuotes}
                   />
                 </div>
               </section>
@@ -1497,6 +1576,124 @@ export default function App() {
       <AboutModal
         open={aboutModalOpen}
         onClose={() => setAboutModalOpen(false)}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        totalOpenTabs={codeSessions.length + compareSessions.length}
+        historySnapshotCount={backupSnapshot ? 1 : 0}
+        onOpenThemeSettings={() => {
+          setSettingsModalOpen(false);
+          setThemeModalOpen(true);
+        }}
+        onOpenShortcuts={() => {
+          setSettingsModalOpen(false);
+          setShortcutsModalOpen(true);
+        }}
+        onDownloadSessionBackup={handleDownloadSessionBackup}
+        onClearSessionsOnly={() => {
+          const sessionKeys = [
+            STORAGE_KEYS.content,
+            STORAGE_KEYS.filename,
+            STORAGE_KEYS.compareLeft,
+            STORAGE_KEYS.compareRight,
+            STORAGE_KEYS.compareLeftName,
+            STORAGE_KEYS.compareRightName,
+            STORAGE_KEYS.codeSessions,
+            STORAGE_KEYS.activeCodeSession,
+            STORAGE_KEYS.compareSessions,
+            STORAGE_KEYS.activeCompareSession,
+            STORAGE_KEYS.sessionBackup,
+            STORAGE_KEYS.lastCachedAt,
+          ];
+          try {
+            for (const key of sessionKeys) localStorage.removeItem(key);
+          } catch {
+            // ignore
+          }
+          const freshCode = createCodeSession({
+            name: JSON_SAMPLES[0].filename,
+            content: JSON_SAMPLES[0].content,
+            savedContent: JSON_SAMPLES[0].content,
+          });
+          const freshCompare = createCompareSession({
+            name: 'Compare 1',
+            leftContent: JSON_SAMPLES[0].content,
+            leftSaved: JSON_SAMPLES[0].content,
+            leftName: 'staging-config.json',
+            rightContent: DEFAULT_COMPARE_RIGHT,
+            rightSaved: DEFAULT_COMPARE_RIGHT,
+            rightName: 'production-config.json',
+          });
+          setCodeSessions([freshCode]);
+          setActiveCodeId(freshCode.id);
+          setCompareSessions([freshCompare]);
+          setActiveCompareId(freshCompare.id);
+          setHistoriesById({ [freshCode.id]: { stack: [freshCode.content], index: 0 } });
+          setCollapsedById({});
+          setResponsesById({});
+          setBackupSnapshot(null);
+          setImportNotice(null);
+          showNotice('Saved tabs cleared');
+        }}
+        onResetAllData={() => {
+          try {
+            const toDelete: string[] = [];
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const key = localStorage.key(i);
+              if (key && key.startsWith('json-workbench:')) toDelete.push(key);
+            }
+            for (const key of toDelete) localStorage.removeItem(key);
+          } catch {
+            // ignore
+          }
+          const freshCode = createCodeSession({
+            name: JSON_SAMPLES[0].filename,
+            content: JSON_SAMPLES[0].content,
+            savedContent: JSON_SAMPLES[0].content,
+          });
+          const freshCompare = createCompareSession({
+            name: 'Compare 1',
+            leftContent: JSON_SAMPLES[0].content,
+            leftSaved: JSON_SAMPLES[0].content,
+            leftName: 'staging-config.json',
+            rightContent: DEFAULT_COMPARE_RIGHT,
+            rightSaved: DEFAULT_COMPARE_RIGHT,
+            rightName: 'production-config.json',
+          });
+          const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+          setThemePrefs({ ...DEFAULT_THEME_PREFS });
+          setIndent(2);
+          setViewMode(isNarrow ? 'code' : 'split');
+          setSidebarOpen(!isNarrow);
+          setCodeSessions([freshCode]);
+          setActiveCodeId(freshCode.id);
+          setCompareSessions([freshCompare]);
+          setActiveCompareId(freshCompare.id);
+          setHistoriesById({ [freshCode.id]: { stack: [freshCode.content], index: 0 } });
+          setCollapsedById({});
+          setResponsesById({});
+          setBackupSnapshot(null);
+          setImportNotice(null);
+          showNotice('All browser data reset');
+        }}
+        onClose={() => setSettingsModalOpen(false)}
+      />
+
+      <ThemeCustomizationModal
+        open={themeModalOpen}
+        isDark={isDark}
+        themePrefs={themePrefs}
+        indent={indent}
+        onThemePrefsChange={setThemePrefs}
+        onIndentChange={setIndent}
+        onResetDefaults={() => showNotice('Theme reset to defaults')}
+        onClose={() => setThemeModalOpen(false)}
+      />
+
+      <ShortcutsModal
+        open={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
       />
     </div>
   );

@@ -9,6 +9,7 @@ import {
   Moon,
   PanelLeft,
   Save,
+  Settings,
   Sun,
 } from 'lucide-react';
 
@@ -26,6 +27,7 @@ interface HeaderProps {
   onExportCollection: () => void;
   onSendToUrl: () => void;
   onOpenAbout: () => void;
+  onOpenSettings: () => void;
   canExport: boolean;
 }
 
@@ -41,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
   onExportCollection,
   onSendToUrl,
   onOpenAbout,
+  onOpenSettings,
   canExport,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -124,7 +127,7 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </nav>
 
-      {/* Zone 3: About + Theme toggle + Save & Share dropdown */}
+      {/* Zone 3: About + Theme toggle (sm+) + Save & Share + Settings */}
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">
         <button
           type="button"
@@ -142,7 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={onToggleTheme}
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -227,6 +230,16 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Open settings"
+          title="Settings"
+          className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+        >
+          <Settings className="w-4 h-4" aria-hidden="true" />
+        </button>
       </div>
     </header>
   );

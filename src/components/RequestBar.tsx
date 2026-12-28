@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,6 +10,7 @@ import {
   Send,
   SlidersHorizontal,
   Square,
+  Terminal,
   X,
 } from 'lucide-react';
 import {
@@ -16,6 +18,7 @@ import {
   HttpMethod,
   HttpRequestConfig,
   HttpResponseResult,
+  buildCurlCommand,
   countActiveHeaders,
   executeHttpRequest,
   formatByteSize,
@@ -73,23 +76,26 @@ export const RequestBar: React.FC<RequestBarProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [responseCollapsed, setResponseCollapsed] = useState(false);
   const [copiedResp, setCopiedResp] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const activeHeaderCount = countActiveHeaders(config.headers);
+  const useProxy = Boolean(config.useProxy);
 
-  const handleSend = async () => {
+  const handleSend = async (overrideConfig?: HttpRequestConfig) => {
     if (isSending) {
       abortRef.current?.abort();
       return;
     }
 
+    const activeConfig = overrideConfig ?? config;
     const controller = new AbortController();
     abortRef.current = controller;
     setIsSending(true);
     setResponseCollapsed(false);
 
     try {
-      const result = await executeHttpRequest(config, bodyContent, {
+      const result = await executeHttpRequest(activeConfig, bodyContent, {
         signal: controller.signal,
       });
       onResponseChange(result);
@@ -98,6 +104,54 @@ export const RequestBar: React.FC<RequestBarProps> = ({
         abortRef.current = null;
       }
       setIsSending(false);
+    }
+  };
+
+  const handleToggleProxy = () => {
+    onConfigChange({ ...config, useProxy: !useProxy });
+  };
+
+  const handleRetryViaProxy = () => {
+    const nextConfig: HttpRequestConfig = { ...config, useProxy: true };
+    onConfigChange(nextConfig);
+    void handleSend(nextConfig);
+  };
+
+  const handleCopyCurl = async () => {
+    const built = buildCurlCommand(config, bodyContent);
+    if (!built.ok) {
+      setResponseCollapsed(false);
+      onResponseChange({
+        ok: false,
+        status: 0,
+        statusText: 'Invalid URL',
+        durationMs: 0,
+        sizeBytes: 0,
+        bodyText: '',
+        isJson: false,
+        headers: {},
+        error: built.error,
+      });
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(built.command);
+      setCopiedCurl(true);
+      setTimeout(() => setCopiedCurl(false), 1800);
+    } catch {
+      // Fallback: show generated cURL command in response drawer so user can copy manually
+      setResponseCollapsed(false);
+      onResponseChange({
+        ok: true,
+        status: 0,
+        statusText: 'cURL Command',
+        durationMs: 0,
+        sizeBytes: new TextEncoder().encode(built.command).byteLength,
+        bodyText: built.command,
+        isJson: false,
+        headers: {},
+      });
     }
   };
 
@@ -171,6 +225,41 @@ export const RequestBar: React.FC<RequestBarProps> = ({
         <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto justify-end">
           <button
             type="button"
+            onClick={handleToggleProxy}
+            aria-pressed={useProxy}
+            aria-label={useProxy ? 'Via proxy enabled (click to send directly)' : 'Send via server proxy to avoid CORS'}
+            title={
+              useProxy
+                ? 'Proxy ON: requests go through /api/proxy (avoids CORS)'
+                : 'Proxy OFF: click to send through /api/proxy and avoid CORS'
+            }
+            className={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              useProxy
+                ? 'border-blue-500/70 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                : 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Proxy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyCurl}
+            aria-label="Copy request as cURL command"
+            title="Copy as cURL command (run from your PC terminal with no CORS)"
+            className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {copiedCurl ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <Terminal className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+            )}
+            <span>{copiedCurl ? 'Copied' : 'cURL'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setHeadersOpen(true)}
             aria-label={`Edit HTTP headers (${activeHeaderCount} active)`}
             title="Edit custom HTTP headers"
@@ -227,6 +316,14 @@ export const RequestBar: React.FC<RequestBarProps> = ({
                       ? `${response.status} ${response.statusText}`
                       : response.statusText}
                   </span>
+                  {response.viaProxy && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                      <span className="text-blue-600 dark:text-blue-400 whitespace-nowrap font-sans font-medium">
+                        via proxy
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                   <span className="text-slate-600 dark:text-slate-400 whitespace-nowrap">
                     {response.durationMs} ms
@@ -301,13 +398,37 @@ export const RequestBar: React.FC<RequestBarProps> = ({
               {response.error ? (
                 <div className="flex items-start gap-2 p-2.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-800 dark:text-red-300">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <div className="space-y-1 min-w-0">
-                    <p className="font-medium break-words">{response.error}</p>
-                    {response.errorHint && (
-                      <p className="text-[11px] text-red-700/90 dark:text-red-300/90 leading-relaxed">
-                        {response.errorHint}
-                      </p>
-                    )}
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <div className="space-y-1">
+                      <p className="font-medium break-words">{response.error}</p>
+                      {response.errorHint && (
+                        <p className="text-[11px] text-red-700/90 dark:text-red-300/90 leading-relaxed">
+                          {response.errorHint}
+                        </p>
+                      )}
+                    </div>
+                    {response.status === 0 &&
+                      response.statusText === 'Network Error' &&
+                      !response.viaProxy && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={handleRetryViaProxy}
+                            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-[11px] font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                          >
+                            <ArrowRightLeft className="w-3 h-3" aria-hidden="true" />
+                            <span>Retry via Proxy</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCopyCurl}
+                            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-[11px] font-medium border border-red-200 dark:border-red-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          >
+                            <Terminal className="w-3 h-3" aria-hidden="true" />
+                            <span>{copiedCurl ? 'Copied cURL' : 'Copy cURL'}</span>
+                          </button>
+                        </div>
+                      )}
                   </div>
                 </div>
               ) : (
