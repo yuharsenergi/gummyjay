@@ -1,10 +1,10 @@
-# JSON Workbench — Docker Deployment Guide (Rocky Linux 9)
+# JSON Workbench — Docker Deployment Guide (Rocky Linux 9, TypeScript Runtime)
 
 JSON Workbench is a browser-based TypeScript JSON editor with beautify/minify formatting, collapsible syntax highlighting, interactive tree view, JSON comparison, multi-session tabs, collection import/export (Postman v2.1, Insomnia v4, Workbench JSON), URL fragment sharing (`#data=` / `#compare=`), and an Insomnia-style HTTP request tester.
 
-The production container image is built using a multi-stage **Rocky Linux 9** (`quay.io/rockylinux/rockylinux:9`) `Dockerfile`:
-- **Builder stage**: Installs Node.js 22 via Rocky Linux 9 AppStream DNF module and compiles the static bundle with Vite.
-- **Runner stage**: Serves the compiled static files with Nginx as the unprivileged `nginx` user on port `8080`, compatible with read-only filesystems and staging environments.
+The production container image runs **without Nginx** using a multi-stage **Rocky Linux 9** (`quay.io/rockylinux/rockylinux:9`) `Dockerfile`:
+- **Builder stage**: Installs Node.js 22 via Rocky Linux 9 AppStream DNF module and builds the static frontend with Vite.
+- **Runner stage**: Runs the TypeScript server (`server.ts`) directly with `tsx` on Node.js 22 as non-root user `appuser` (UID `1001`) on port `8080`, compatible with read-only filesystems and staging environments.
 
 ---
 
@@ -124,27 +124,12 @@ docker build -t json-workbench:rockylinux9 .
 
 ---
 
-## Offline / Air-Gapped Transfer
-
-If your staging server cannot pull base images or npm packages from the internet, build the image on a connected machine and transfer it as a tarball:
-
-```bash
-# On build machine
-docker build -t json-workbench:rockylinux9 .
-docker save json-workbench:rockylinux9 | gzip > json-workbench-rockylinux9.tar.gz
-
-# On staging server
-gunzip -c json-workbench-rockylinux9.tar.gz | docker load
-docker compose up -d --no-build
-```
-
----
-
 ## Staging Notes (Read-Only Environment)
 
-- **No backend or database required**: All saved sessions, tabs, headers, and rolling backups are stored in each user's browser `localStorage`. The container filesystem remains completely read-only (`read_only: true`).
+- **No backend database or Nginx required**: `server.ts` serves the built static assets directly with Express. All saved sessions, tabs, headers, and rolling backups are stored in each user's browser `localStorage`, so the container filesystem stays read-only (`read_only: true`).
 - **URL sharing (`#data=` / `#compare=`)**: Shared payloads are compressed inside the URL hash fragment, which browsers never send to the server.
 - **HTTP Request Tester**: Requests run directly from the user's browser via `fetch()`. Target APIs must allow CORS. When serving JSON Workbench over `https://`, browsers block requests to plain `http://` targets (mixed content).
+- **Local PC CORS proxy (optional)**: If you cannot modify the target API server and need requests to still exit from your own PC, see `nginx-local-cors.conf`.
 
 ---
 
@@ -162,6 +147,6 @@ Then rebuild the container with `docker compose up -d --build`.
 
 ## Troubleshooting
 
-- **Container fails to start or healthcheck fails**: Run `docker compose logs json-workbench` to inspect Nginx startup errors.
+- **Container fails to start or healthcheck fails**: Run `docker compose logs json-workbench` to inspect Node.js / `server.ts` startup errors.
 - **Port `8080` is already in use**: Start with a different port, e.g., `APP_PORT=8090 docker compose up -d`.
-- **SELinux issues on Rocky Linux hosts**: Because this container does not bind-mount host directories, SELinux conflicts are avoided by default. If you add custom volume mounts (such as TLS certificates), append `:Z` or `:ro,Z` to the mount entry.
+- **SELinux issues on Rocky Linux hosts**: Because this container does not bind-mount host directories, SELinux conflicts are avoided by default. If you add custom volume mounts, append `:Z` or `:ro,Z` to the mount entry.

@@ -20,13 +20,13 @@ COPY package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 # Copy application source and build static bundle
-COPY index.html tsconfig.json vite.config.ts ./
+COPY index.html tsconfig.json vite.config.ts server.ts ./
 COPY src ./src
 
 RUN npm run build
 
 # ============================================================
-# Stage 2: Serve production static files with Nginx on Rocky Linux 9
+# Stage 2: Run TypeScript server directly (no Nginx) on Rocky Linux 9
 # ============================================================
 FROM quay.io/rockylinux/rockylinux:9 AS runner
 
@@ -34,21 +34,30 @@ LABEL org.opencontainers.image.title="JSON Workbench" \
       org.opencontainers.image.description="Browser-based JSON editor, tree viewer, comparator, and HTTP tester" \
       org.opencontainers.image.base.name="quay.io/rockylinux/rockylinux:9"
 
-# Install Nginx and remove unused default welcome files
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOST=0.0.0.0 \
+    HOME=/tmp \
+    TMPDIR=/tmp
+
+# Install Node.js 22 runtime only (no Nginx required)
 RUN dnf -y update \
-    && dnf -y install nginx \
+    && dnf -y module reset nodejs \
+    && dnf -y module enable nodejs:22 \
+    && dnf -y module install nodejs:22/common \
     && dnf clean all \
-    && rm -rf /var/cache/dnf /usr/share/nginx/html/*
+    && rm -rf /var/cache/dnf \
+    && useradd -r -u 1001 -g root -d /tmp -s /sbin/nologin appuser
 
-# Copy standalone non-root Nginx configuration and built static files
-RUN mkdir -p /etc/nginx
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY --from=builder /app/dist /usr/share/nginx/html
+# Copy compiled frontend, TypeScript server entrypoint, and dependencies
+COPY --from=builder --chown=1001:0 /app/package.json ./package.json
+COPY --from=builder --chown=1001:0 /app/server.ts ./server.ts
+COPY --from=builder --chown=1001:0 /app/dist ./dist
+COPY --from=builder --chown=1001:0 /app/node_modules ./node_modules
 
-# Ensure the non-root nginx user owns static assets and runtime directories
-RUN chown -R nginx:nginx /usr/share/nginx/html /var/lib/nginx /var/log/nginx /etc/nginx
-
-USER nginx
+USER 1001
 
 EXPOSE 8080
 
@@ -56,4 +65,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/healthz >/dev/null || exit 1
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["./node_modules/.bin/tsx", "server.ts"]
