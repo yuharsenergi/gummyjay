@@ -41,6 +41,7 @@ RUN dnf -y update \
     && rm -rf /var/cache/dnf /usr/share/nginx/html/*
 
 # Copy standalone non-root Nginx configuration and built static files
+RUN mkdir -p /etc/nginx
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 

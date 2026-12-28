@@ -10,5 +10,4 @@ public/assets/aistudio
 *.log
 Dockerfile
 docker-compose.yml
-nginx.conf
 README.md
