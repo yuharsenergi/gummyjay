@@ -168,12 +168,6 @@ docker compose up -d --no-build
 ## Credits
 
 - **Supported by**: Google AI
-- **Auditor**: [Your Name] *(replace with your name or GitHub handle)*
-
+- **Auditor**: Ergi
 ---
-
-## Visitor Traffic
-
-> Replace `YOUR_GITHUB_USERNAME.YOUR_REPO_NAME` below with your actual GitHub repository slug to start tracking views.
-
-[![Visitor Traffic](https://api.visitorbadge.io/api/combined?path=YOUR_GITHUB_USERNAME.YOUR_REPO_NAME&label=VISITOR%20TRAFFIC&countColor=2563eb)](https://visitorbadge.io)
+[![Visitor Traffic](https://api.visitorbadge.io/api/combined?path=yuharsenergi.gummyjay&label=VISITOR%20TRAFFIC&countColor=2563eb)](https://visitorbadge.io)
